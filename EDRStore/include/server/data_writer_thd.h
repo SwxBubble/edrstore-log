@@ -36,6 +36,9 @@ class DataWriterThd {
         // for fp to chunk addr index
         AbsDatabase* fp_2_addr_db_;
         AbsDatabase* feature_2_fp_db_;
+        unordered_map<string, uint64_t> chunk_id_idx_;
+        mutex chunk_id_mutex_;
+        uint64_t next_chunk_id_ = 1;
 
         /**
          * @brief process a similar chunk
@@ -71,6 +74,15 @@ class DataWriterThd {
          */
         uint32_t FetchBaseChunk(uint8_t* base_fp, uint8_t* base_data,
             ClientVar* cur_client);
+
+        void LogSimilarDeltaBenefit(ClientVar* cur_client,
+            WrappedChunk_t* input_chunk, uint32_t base_chunk_size,
+            uint32_t delta_chunk_size, uint64_t target_chunk_id,
+            uint64_t base_chunk_id);
+
+        uint64_t AssignChunkID(uint8_t* fp);
+
+        uint64_t FindChunkID(uint8_t* fp);
 
     public:
         // for delta compression

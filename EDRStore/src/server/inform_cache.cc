@@ -11,6 +11,30 @@
 
 #include "../../include/server/inform_cache.h"
 
+namespace {
+    const char kLocalDeltaBenefitLog[] = "local-delta-benefit-log";
+    const char kLocalDeltaBenefitHeader[] =
+        "client_id, pair_index, target_chunk_id, base_chunk_id, "
+        "target_uncompressed_encrypted_size, base_uncompressed_encrypted_size, "
+        "delta_size, delta_saved_bytes, delta_ratio";
+    mutex local_delta_log_mutex;
+    bool local_delta_header_ready = false;
+
+    bool ShouldWriteHeader(const char* file_name, const char* expected_header) {
+        if (!tool::FileExist(file_name)) {
+            return true;
+        }
+        ifstream log_hdl(file_name, ios_base::in);
+        string line;
+        while (getline(log_hdl, line)) {
+            if (line == expected_header) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 /**
  * @brief Construct a new InformCache object
  * 
@@ -60,6 +84,7 @@ void InformCache::InsertCachedChunk(WrappedChunk_t* cache_chunk) {
     // update the local feature index
     string base_fp_str;
     base_fp_str.assign((char*)cache_chunk->info.fp, CHUNK_HASH_SIZE);    
+    this->AssignLocalChunkID(cache_chunk->info.fp);
 
     similar_policy_->UpdateFeatureIndex(local_feature_2_fp_db_,
         cache_chunk->info.features, base_fp_str);
@@ -102,6 +127,13 @@ bool InformCache::ProcessNormalChunk(WrappedChunk_t* input_chunk,
                     (uint8_t*)&cache_base_chunk_str_[0],
                     cache_base_chunk_str_.size(), input_chunk->data, 
                     input_chunk->info.size, output_chunk->data);
+                uint64_t base_chunk_id =
+                    this->AssignLocalChunkID(input_chunk->info.addr.base_fp);
+                uint64_t target_chunk_id =
+                    this->AssignLocalChunkID(input_chunk->info.fp);
+                this->LogLocalDeltaBenefit(input_chunk,
+                    cache_base_chunk_str_.size(), output_chunk->info.size,
+                    target_chunk_id, base_chunk_id);
 
                 // copy the metadata to the input chunk 
                 memcpy(output_chunk->info.addr.base_fp,
@@ -128,6 +160,60 @@ bool InformCache::ProcessNormalChunk(WrappedChunk_t* input_chunk,
         }
     }
     return ret;
+}
+
+void InformCache::LogLocalDeltaBenefit(WrappedChunk_t* input_chunk,
+    uint32_t base_chunk_size, uint32_t delta_chunk_size,
+    uint64_t target_chunk_id, uint64_t base_chunk_id) {
+    int64_t delta_saved_bytes = static_cast<int64_t>(input_chunk->info.size) -
+        static_cast<int64_t>(delta_chunk_size);
+    double delta_ratio = 0;
+    if (input_chunk->info.size != 0) {
+        delta_ratio = static_cast<double>(delta_chunk_size) /
+            static_cast<double>(input_chunk->info.size);
+    }
+
+    lock_guard<mutex> lck(local_delta_log_mutex);
+    bool write_header = false;
+    if (!local_delta_header_ready) {
+        write_header = ShouldWriteHeader(kLocalDeltaBenefitLog,
+            kLocalDeltaBenefitHeader);
+        local_delta_header_ready = true;
+    }
+    ofstream log_hdl;
+    log_hdl.open(kLocalDeltaBenefitLog, ios_base::app | ios_base::out);
+    if (!log_hdl.is_open()) {
+        tool::Logging(my_name_.c_str(),
+            "cannot open the local delta benefit log file.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    if (write_header) {
+        log_hdl << kLocalDeltaBenefitHeader << endl;
+    }
+    log_hdl << client_id_ << ", "
+        << ++local_delta_pair_index_ << ", "
+        << target_chunk_id << ", "
+        << base_chunk_id << ", "
+        << input_chunk->info.size << ", "
+        << base_chunk_size << ", "
+        << delta_chunk_size << ", "
+        << delta_saved_bytes << ", "
+        << delta_ratio << endl;
+    log_hdl.close();
+    return ;
+}
+
+uint64_t InformCache::AssignLocalChunkID(uint8_t* fp) {
+    string fp_key;
+    fp_key.assign((char*)fp, CHUNK_HASH_SIZE);
+    auto iter = local_chunk_id_idx_.find(fp_key);
+    if (iter != local_chunk_id_idx_.end()) {
+        return iter->second;
+    }
+    uint64_t chunk_id = next_local_chunk_id_++;
+    local_chunk_id_idx_[fp_key] = chunk_id;
+    return chunk_id;
 }
 
 /**

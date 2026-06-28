@@ -11,6 +11,30 @@
 
 #include "../../include/client/select_comp_thd.h"
 
+namespace {
+    const char kLocalCompressionBenefitLog[] = "local-compression-benefit-log";
+    const char kLocalCompressionBenefitHeader[] =
+        "client_id, method_type, input_file, chunk_index, plain_size, "
+        "encrypted_size, compressed_size, padded_size, compression_saved_bytes, "
+        "padded_saved_bytes, compress_flag";
+    mutex local_compression_log_mutex;
+    bool local_compression_header_ready = false;
+
+    bool ShouldWriteHeader(const char* file_name, const char* expected_header) {
+        if (!tool::FileExist(file_name)) {
+            return true;
+        }
+        ifstream log_hdl(file_name, ios_base::in);
+        string line;
+        while (getline(log_hdl, line)) {
+            if (line == expected_header) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 /**
  * @brief Construct a new SelectCompThd object
  * 
@@ -18,11 +42,13 @@
  * @param method_type method type 
  */
 SelectCompThd::SelectCompThd(CacheMeta* cache_meta,
-    uint32_t method_type) {
+    uint32_t method_type, uint32_t client_id, const string& input_file_path) {
     comp_pad_ = new CompPad();
     two_phase_enc_ = new TwoPhaseEnc();
     cache_meta_ = cache_meta;
     method_type_ = method_type;
+    client_id_ = client_id;
+    input_file_path_ = input_file_path;
 
     crypto_util_ = new CryptoUtil(CIPHER_TYPE, HASH_TYPE);
     md_ctx = EVP_MD_CTX_new();
@@ -180,6 +206,47 @@ void SelectCompThd::EncCompMode(EncFeatureChunk_t* input_chunk,
     return ;
 }
 
+void SelectCompThd::LogLocalCompressionBenefit(uint32_t plain_size,
+    uint32_t encrypted_size, uint32_t compressed_size, uint32_t padded_size,
+    bool compress_flag) {
+    int64_t compression_saved_bytes = static_cast<int64_t>(plain_size) -
+        static_cast<int64_t>(compressed_size);
+    int64_t padded_saved_bytes = static_cast<int64_t>(encrypted_size) -
+        static_cast<int64_t>(padded_size);
+
+    lock_guard<mutex> lck(local_compression_log_mutex);
+    bool write_header = false;
+    if (!local_compression_header_ready) {
+        write_header = ShouldWriteHeader(kLocalCompressionBenefitLog,
+            kLocalCompressionBenefitHeader);
+        local_compression_header_ready = true;
+    }
+    ofstream log_hdl;
+    log_hdl.open(kLocalCompressionBenefitLog, ios_base::app | ios_base::out);
+    if (!log_hdl.is_open()) {
+        tool::Logging(my_name_.c_str(),
+            "cannot open the local compression benefit log file.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    if (write_header) {
+        log_hdl << kLocalCompressionBenefitHeader << endl;
+    }
+    log_hdl << client_id_ << ", "
+        << method_type_ << ", "
+        << input_file_path_ << ", "
+        << ++local_comp_log_chunk_index_ << ", "
+        << plain_size << ", "
+        << encrypted_size << ", "
+        << compressed_size << ", "
+        << padded_size << ", "
+        << compression_saved_bytes << ", "
+        << padded_saved_bytes << ", "
+        << compress_flag << endl;
+    log_hdl.close();
+    return ;
+}
+
 /**
  * @brief full EDR mode
  * 
@@ -264,12 +331,18 @@ bool SelectCompThd::FullEDR(EncFeatureChunk_t* input_chunk,
 #endif
 
                 // perform local compression    
+                uint32_t compressed_size = 0;
+                bool compress_flag = false;
                 output_chunk->send_chunk.header.type = COMPRESSED_NORMAL_CHUNK;
                 output_chunk->send_chunk.header.size = comp_pad_->CompressWithPad(
                     input_chunk->feature_chunk.chunk.raw_chunk.data,
                     input_chunk->feature_chunk.chunk.raw_chunk.size,
                     output_chunk->send_chunk.data,
-                    input_chunk->seed);
+                    input_chunk->seed, &compressed_size, &compress_flag);
+                this->LogLocalCompressionBenefit(
+                    input_chunk->feature_chunk.chunk.raw_chunk.size,
+                    input_chunk->enc_size, compressed_size,
+                    output_chunk->send_chunk.header.size, compress_flag);
 
 #ifdef EDR_BREAKDOWN
                 gettimeofday(&_comp_pad_etime, NULL);

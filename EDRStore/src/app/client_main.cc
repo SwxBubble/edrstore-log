@@ -233,7 +233,8 @@ int main(int argc, char* argv[]) {
             key_gen_thd = new KeyGenThd(km_channel, km_conn_record);
             cipher_similar_thd = new CipherSimilarThd();
             cache_meta = new CacheMeta(server_channel, server_conn_record);
-            select_comp_thd = new SelectCompThd(cache_meta, method_type);
+            select_comp_thd = new SelectCompThd(cache_meta, method_type,
+                client_id, input_file_path);
             sender_thd = new SenderThd(server_channel, server_conn_record,
                 file_name_hash, cache_meta);
 
@@ -473,7 +474,7 @@ int main(int argc, char* argv[]) {
                 << input_file_path << ", download, "
                 << data_retriever_thd->_total_recv_data_size << ", "
                 << data_retriever_thd->_total_recv_chunk_num << ", "
-                << "0, " << total_time << ", " << speed << endl; 
+                << "0, " << total_time << ", " << speed << endl;
 
             delete data_retriever_thd;
             delete download_writer_thd;

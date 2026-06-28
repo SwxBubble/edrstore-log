@@ -11,6 +11,34 @@
 
 #include "../../include/server/data_writer_thd.h"
 
+namespace {
+    const char kSimilarDeltaBenefitLog[] = "similar-delta-benefit-log";
+    const char kSimilarDeltaBenefitHeader[] =
+        "client_id, pair_index, target_chunk_id, base_chunk_id, "
+        "target_encrypted_chunk_size, base_encrypted_chunk_size, delta_size, "
+        "delta_saved_bytes, delta_ratio";
+    mutex similar_delta_log_mutex;
+    bool similar_delta_header_ready = false;
+
+    string FpToKey(const uint8_t* fp) {
+        return string(reinterpret_cast<const char*>(fp), CHUNK_HASH_SIZE);
+    }
+
+    bool ShouldWriteHeader(const char* file_name, const char* expected_header) {
+        if (!tool::FileExist(file_name)) {
+            return true;
+        }
+        ifstream log_hdl(file_name, ios_base::in);
+        string line;
+        while (getline(log_hdl, line)) {
+            if (line == expected_header) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 /**
  * @brief Construct a new DataWriterThd object
  * 
@@ -143,6 +171,7 @@ void DataWriterThd::ProcSimilarChunk(WrappedChunk_t* input_chunk,
 
     base_chunk_size = this->FetchBaseChunk(input_chunk->info.addr.base_fp,
         base_chunk, cur_client);
+    uint64_t base_chunk_id = this->FindChunkID(input_chunk->info.addr.base_fp);
 
     if(base_chunk_size == 0){
         // avoid delta, directly write
@@ -160,6 +189,10 @@ void DataWriterThd::ProcSimilarChunk(WrappedChunk_t* input_chunk,
     storage_core_->WriteChunk(&input_chunk->info.addr, delta_chunk,
         delta_chunk_size, cur_client);
     input_chunk->info.addr.stat = COMP_DELTA_CHUNK;
+    uint64_t target_chunk_id = this->AssignChunkID(input_chunk->info.fp);
+
+    this->LogSimilarDeltaBenefit(cur_client, input_chunk, base_chunk_size,
+        delta_chunk_size, target_chunk_id, base_chunk_id);
 
     // update stat
     _total_delta_size += delta_chunk_size;
@@ -174,6 +207,71 @@ void DataWriterThd::ProcSimilarChunk(WrappedChunk_t* input_chunk,
     return ;
 }
 
+void DataWriterThd::LogSimilarDeltaBenefit(ClientVar* cur_client,
+    WrappedChunk_t* input_chunk, uint32_t base_chunk_size,
+    uint32_t delta_chunk_size, uint64_t target_chunk_id,
+    uint64_t base_chunk_id) {
+    int64_t delta_saved_bytes = static_cast<int64_t>(input_chunk->info.size) -
+        static_cast<int64_t>(delta_chunk_size);
+    double delta_ratio = 0;
+    if (input_chunk->info.size != 0) {
+        delta_ratio = static_cast<double>(delta_chunk_size) /
+            static_cast<double>(input_chunk->info.size);
+    }
+
+    lock_guard<mutex> lck(similar_delta_log_mutex);
+    bool write_header = false;
+    if (!similar_delta_header_ready) {
+        write_header = ShouldWriteHeader(kSimilarDeltaBenefitLog,
+            kSimilarDeltaBenefitHeader);
+        similar_delta_header_ready = true;
+    }
+    ofstream log_hdl;
+    log_hdl.open(kSimilarDeltaBenefitLog, ios_base::app | ios_base::out);
+    if (!log_hdl.is_open()) {
+        tool::Logging(my_name_.c_str(),
+            "cannot open the similar delta benefit log file.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    if (write_header) {
+        log_hdl << kSimilarDeltaBenefitHeader << endl;
+    }
+    log_hdl << cur_client->_client_id << ", "
+        << _total_similar_chunk_num << ", "
+        << target_chunk_id << ", "
+        << base_chunk_id << ", "
+        << input_chunk->info.size << ", "
+        << base_chunk_size << ", "
+        << delta_chunk_size << ", "
+        << delta_saved_bytes << ", "
+        << delta_ratio << endl;
+    log_hdl.close();
+    return ;
+}
+
+uint64_t DataWriterThd::AssignChunkID(uint8_t* fp) {
+    lock_guard<mutex> lck(chunk_id_mutex_);
+    string fp_key = FpToKey(fp);
+    auto iter = chunk_id_idx_.find(fp_key);
+    if (iter != chunk_id_idx_.end()) {
+        return iter->second;
+    }
+    uint64_t chunk_id = next_chunk_id_++;
+    chunk_id_idx_[fp_key] = chunk_id;
+    return chunk_id;
+}
+
+uint64_t DataWriterThd::FindChunkID(uint8_t* fp) {
+    lock_guard<mutex> lck(chunk_id_mutex_);
+    string fp_key = FpToKey(fp);
+    auto iter = chunk_id_idx_.find(fp_key);
+    if (iter == chunk_id_idx_.end()) {
+        return 0;
+    }
+    return iter->second;
+}
+
 /**
  * @brief process a non-similar chunk 
  * 
@@ -185,6 +283,7 @@ void DataWriterThd::ProcNonSimilarChunk(WrappedChunk_t* input_chunk,
     storage_core_->WriteChunk(&input_chunk->info.addr, input_chunk->data,
         input_chunk->info.size, cur_client);
     input_chunk->info.addr.stat = COMP_BASE_CHUNK;
+    this->AssignChunkID(input_chunk->info.fp);
     return ;
 }
 

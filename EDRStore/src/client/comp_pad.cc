@@ -80,11 +80,18 @@ uint32_t CompPad::PaddingWithSeed(uint64_t padding_seed, uint32_t original_size,
  * @return uint32_t size after padding
  */
 uint32_t CompPad::CompressWithPad(uint8_t* input_data, uint32_t size,
-    uint8_t* output_data, uint64_t padding_seed) {
+    uint8_t* output_data, uint64_t padding_seed,
+    uint32_t* compressed_size_out, bool* compress_flag_out) {
     uint32_t size_after_pad = 0;
     uint32_t compressed_size = 0;
-    compress_util_->CompressOneChunk(input_data, size, output_data,
+    bool compress_flag = compress_util_->CompressOneChunk(input_data, size, output_data,
         &compressed_size);
+    if (compressed_size_out != nullptr) {
+        *compressed_size_out = compressed_size;
+    }
+    if (compress_flag_out != nullptr) {
+        *compress_flag_out = compress_flag;
+    }
 
     size_after_pad = this->PaddingWithSeed(padding_seed, size,
         compressed_size, output_data);

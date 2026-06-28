@@ -33,6 +33,9 @@ class InformCache {
         // record the reference count <cnt, chunk size>
         unordered_map<string, pair<uint32_t,uint32_t>> base_2_cnt_idx_;
         unordered_map<uint64_t, string> local_feature_2_fp_db_;
+        unordered_map<string, uint64_t> local_chunk_id_idx_;
+        uint64_t next_local_chunk_id_ = 1;
+        uint64_t local_delta_pair_index_ = 0;
 
         // for feature computation
         FinesseUtil* finesse_util_;
@@ -59,6 +62,12 @@ class InformCache {
          * 
          */
         void StoreCntIdx();
+
+        void LogLocalDeltaBenefit(WrappedChunk_t* input_chunk,
+            uint32_t base_chunk_size, uint32_t delta_chunk_size,
+            uint64_t target_chunk_id, uint64_t base_chunk_id);
+
+        uint64_t AssignLocalChunkID(uint8_t* fp);
 
     public:
         /**

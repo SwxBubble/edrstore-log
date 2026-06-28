@@ -57,7 +57,9 @@ class CompPad {
          * @return uint32_t size after padding
          */
         uint32_t CompressWithPad(uint8_t* input_data, uint32_t size,
-            uint8_t* output_data, uint64_t padding_seed);
+            uint8_t* output_data, uint64_t padding_seed,
+            uint32_t* compressed_size_out = nullptr,
+            bool* compress_flag_out = nullptr);
 
         /**
          * @brief decompression with padding

@@ -120,6 +120,12 @@ void DualDedupThd::Run(ClientVar* cur_client) {
                     output_MQ->Push(input_data);
                     break;
                 }
+                case UNIQUE_CHUNK: {
+                    // NORMAL_CHUNK uploads (m0/m1) are deduplicated and have
+                    // features extracted in DataRecvThd already.
+                    output_MQ->Push(input_data);
+                    break;
+                }
                 default: {
                     tool::Logging(my_name_.c_str(), "wrong chunk input type.\n");
                     exit(EXIT_FAILURE);

@@ -25,6 +25,9 @@ class SelectCompThd {
 
         // for config
         uint32_t method_type_;
+        uint32_t client_id_;
+        string input_file_path_;
+        uint64_t local_comp_log_chunk_index_ = 0;
 
         // compression padding
         CompPad* comp_pad_;
@@ -67,6 +70,10 @@ class SelectCompThd {
         bool FullEDR(EncFeatureChunk_t* input_chunk, SelectComp2Sender_t*
             cache_chunk, SelectComp2Sender_t* output_chunk);
 
+        void LogLocalCompressionBenefit(uint32_t plain_size,
+            uint32_t encrypted_size, uint32_t compressed_size,
+            uint32_t padded_size, bool compress_flag);
+
     public:
 #ifdef EDR_BREAKDOWN
         struct timeval _comp_pad_stime;
@@ -85,7 +92,8 @@ class SelectCompThd {
          * @param cache_meta cache meta data
          * @param method_type method type 
          */
-        SelectCompThd(CacheMeta* cache_meta, uint32_t method_type);
+        SelectCompThd(CacheMeta* cache_meta, uint32_t method_type,
+            uint32_t client_id, const string& input_file_path);
 
         /**
          * @brief Destroy the Select Comp Thd object
