@@ -1,7 +1,7 @@
 /**
  * @file two_phase_enc.cc
  * @author Zuoru YANG (zryang@cse.cuhk.edu.hk)
- * @brief the impl of the two-phase 
+ * @brief the impl of ECB-only chunk encryption
  * @version 0.1
  * @date 2022-05-30
  * 
@@ -16,9 +16,7 @@
  * 
  */
 TwoPhaseEnc::TwoPhaseEnc() {
-    crypto_util_ctr_ = new CryptoUtil(AES_256_CTR, SHA_256);
     crypto_util_ecb_ = new CryptoUtil(AES_256_ECB, SHA_256);
-    memset(iv_, 0, CRYPTO_BLOCK_SIZE);
     cipher_ctx_ = EVP_CIPHER_CTX_new();
 }
 
@@ -27,13 +25,12 @@ TwoPhaseEnc::TwoPhaseEnc() {
  * 
  */
 TwoPhaseEnc::~TwoPhaseEnc() {
-    delete crypto_util_ctr_;
     delete crypto_util_ecb_;
     EVP_CIPHER_CTX_free(cipher_ctx_);
 }
 
 /**
- * @brief using two-phase to enc chunk
+ * @brief encrypt a chunk with AES-256-ECB
  * 
  * @param plain_chunk the plain chunk
  * @param size the chunk size
@@ -43,18 +40,12 @@ TwoPhaseEnc::~TwoPhaseEnc() {
  */
 uint32_t TwoPhaseEnc::TwoPhaseEncChunk(uint8_t* plain_chunk, uint32_t size, uint8_t* key,
     uint8_t* enc_chunk) {
-    uint8_t tmp_cipher[ENC_MAX_CHUNK_SIZE];
-    uint32_t cipher_size = 0;
-
-    cipher_size = crypto_util_ctr_->EncryptWithKeyIV(cipher_ctx_, plain_chunk, size, key,
-        iv_, tmp_cipher);
-    cipher_size = crypto_util_ecb_->EncryptWithKeyIV(cipher_ctx_, tmp_cipher, cipher_size, key,
-        iv_, enc_chunk);
-    return cipher_size;
+    return crypto_util_ecb_->EncryptWithKeyIV(cipher_ctx_, plain_chunk, size,
+        key, nullptr, enc_chunk);
 }
 
 /**
- * @brief using two-phase to dec chunk
+ * @brief decrypt an AES-256-ECB chunk
  * 
  * @param enc_chunk the encrypted chunk
  * @param size the chunk size
@@ -64,12 +55,6 @@ uint32_t TwoPhaseEnc::TwoPhaseEncChunk(uint8_t* plain_chunk, uint32_t size, uint
  */
 uint32_t TwoPhaseEnc::TwoPhaseDecChunk(uint8_t* enc_chunk, uint32_t size, uint8_t* key, 
     uint8_t* plain_chunk) {
-    uint8_t tmp_cipher[ENC_MAX_CHUNK_SIZE];
-    uint32_t cipher_size = 0;
-
-    cipher_size = crypto_util_ecb_->DecryptWithKeyIV(cipher_ctx_, enc_chunk, size, key,
-        iv_, tmp_cipher);
-    cipher_size = crypto_util_ctr_->DecryptWithKeyIV(cipher_ctx_, tmp_cipher, cipher_size, key,
-        iv_, plain_chunk);
-    return cipher_size;
+    return crypto_util_ecb_->DecryptWithKeyIV(cipher_ctx_, enc_chunk, size,
+        key, nullptr, plain_chunk);
 }
